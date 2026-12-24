@@ -1,6 +1,6 @@
 /**
  * @OnlyCurrentDoc
- * JOB FINDER, version 12. Built with Claude. Works only inside this one Google Sheet.
+ * JOB FINDER, version 13. Built with Claude. Works only inside this one Google Sheet.
  * Reads open jobs from company job systems, Arbeitnow and the "From emails" tab, filters and scores them,
  * and keeps the "New jobs" tab sorted. For every day: "New today". It never changes your own applications tab.
  * Change cities and limits in the "Settings" tab, not in this code.
@@ -8,11 +8,16 @@
 
 /* ========== What counts as your kind of job ========== */
 // Core titles always pass. "Also" titles pass only if the job is junior, asks for up to 2 years, or matches 3 of your skills.
-const CORE = /\b(data|business|operations?|ops|automation|ai|bi|reporting|pricing|analytics|analyst|insights?|process|crm|revops|commercial|controlling|controller|strategy|founder'?s'? associate|people|hr|hris|workflow|enablement|business systems|gtm)\b/i;
-const ALSO = /\b(product|marketing|growth|project|program(me)?|planner|planning|trainee|graduate|implementation|account manager|brand|category|merchandis\w*|e-?commerce|supply chain|logistics|procurement|buyer|buying|consultant|customer success|solutions?|systems specialist|asset|quality|risk|payments?|media|partnerships?|onboarding|coordinator|assistant)\b/i;
+const CORE = /\b(data|business|operations?|ops|automation|ai|bi|reporting|pricing|analytics|analyst|insights?|process|crm|revops|commercial|controlling|controller|strategy|found(?:er(?:'?s'?)?|ing) associate|people|hr|hris|workflow|enablement|business systems|gtm)\b/i;
+const ALSO = /\b(product|marketing|growth|founder'?s'? office|entrepreneur in residence|expansion|market manager|user acquisition|strategist|generalist|projects?|venture|ceo office|chief of staff|low[- ]?code|program(me)?|planner|planning|trainee|graduate|implementation|account manager|brand|category|merchandis\w*|e-?commerce|supply chain|logistics|procurement|buyer|buying|consultant|customer success|solutions?|systems specialist|asset|quality|risk|payments?|media|partnerships?|onboarding|coordinator|assistant)\b/i;
 const TITLE_NO = /\b(principal|staff|head|director|vp|vice president|chief|teamlead|teamleit\w*|leiter\w*|entwickler\w*|architekt\w*|architect|scientist|devops|counsel|account executive|working student|werkstudent\w*|ausbildung|duales|phd|professor|design|designer|\w*gestalter|security|nurse|talent acquisition|talent partner|recruit\w*|group (product )?manager|group (product )?lead)\b|\blead\b(?! gen)|\b(software|front[- ]?end|back[- ]?end|full[- ]?stack|mobile|ios|android|cloud|site reliability|platform|network|hardware|qa|test|machine learning|ml|data|analytics|ai|mechanical|electrical|systems?|support|sales|solutions?)\s+(engineer\w*|developer\w*)/i;
 // Engineer and developer jobs pass only if they are about automation or operations
-const ENGINEER = /\b(engineer\w*|developer\w*)\b/i, ENGINEER_OK = /\b(automation|operations?|ops|gtm|people|process|workflow|business|crm|revops)\b/i;
+const ENGINEER = /\b(engineer\w*|developer\w*)\b/i, ENGINEER_OK = /\b(low[- ]?code|automation|operations?|ops|gtm|people|process|workflow|business|crm|revops)\b/i;
+// Titles that turned out to fit you get more points, titles that usually didn't get fewer
+const FIT = /\b(found(?:er(?:'?s'?)?|ing) associate|pricing|merchandis\w*|(business|data|marketing|commercial|operations|product|growth|reporting|e-?commerce|retail) analyst|analytics|insights?|automation|revops|revenue operations|strategy (&|and) operations|business operations|ceo office|special projects|trade marketing|low[- ]?code)\b/i;
+const LESS = /\b(sales|business development|sdr|bdr|account manager|customer success|gtm|partnerships?|influencer|social media|paid social|fp&a|financ\w*|accounting|credit|controll\w*|trainer|training|enablement|product (owner|manager|builder)|onboarding|crm|data science|executive assistant)\b/i;
+// Never shown: HR and office administration, and internships only for students who need a compulsory one
+const NEVER = /\b(people (ops|operations)|hr (generalist|manager|admin\w*|business partner|operations)|workplace (and|&|manager|operations|coordinator)|office (manager|assistant|coordinator)|payroll|personalreferent\w*|pflichtpraktik\w*|(mandatory|compulsory) internship)\b/i;
 const SENIOR = /\b(senior|sr)\b/i;
 const JUNIOR = /\b(junior|jr|associate|entry[- ]level|graduate|new grad|trainee|early career|berufseinsteiger\w*)\b/i;
 const INTERN = /\b(intern|internship|praktikum|praktikant\w*)\b/i;
@@ -30,7 +35,7 @@ const SKILLS = [
 const JOBS = 'New jobs', COMPANIES = 'Companies', SKIPPED = 'Skipped jobs', SETTINGS_TAB = 'Settings', EMAILS = 'From emails', MANUAL = 'Also applied', TODAY = 'New today';
 const JOB_HEAD = ['Priority', 'Points', 'Company', 'Title', 'Location', 'Status', 'Your skills in the ad', 'German', 'Years asked', 'Applied before', 'Check first', 'Posted', 'Found on', 'My notes', 'Link', 'Source'];
 // The tab for every day: only what you need to decide. The status can be set here or in "New jobs", both stay the same
-const TODAY_HEAD = ['Priority', 'Company', 'Title', 'Status', 'Why it fits', 'Watch out', 'Posted', 'Found on', 'Link'];
+const TODAY_HEAD = ['Priority', 'Points', 'Company', 'Title', 'Location', 'Status', 'Why it fits', 'Watch out', 'Posted', 'Found on', 'Link'];
 const EMAIL_HEAD = ['Date', 'Company', 'Title', 'City', 'Link', 'From'], MANUAL_HEAD = ['Company', 'Role'];
 const COMPANY_HEAD = ['Link to any job of the company', 'Job system', 'Result', 'Last check'];
 const SKIP_HEAD = ['Date', 'Company', 'Title', 'Reason', 'Link'];
@@ -51,14 +56,15 @@ const ABROAD = /\b(amsterdam|rotterdam|london|manchester|dublin|paris|lyon|madri
 const RANK = { 'Look first': 0, 'Worth a look': 1, 'Stretch': 2 };
 
 // Company links from the reviews. If one doesn't work, the Companies tab says so.
-const GONE = /(hometogo|customlytics|countx)\.jobs\.personio|workable\.com\/(vivid-money|plana)\b/i;   // these pages no longer exist
+const GONE = /(hometogo|customlytics|countx|gitti|edel-optics|mondu)\.jobs\.personio|workable\.com\/(vivid-money|plana)\b/i;   // these pages no longer exist
 const COMPANY_LINKS = ('jobs.ashbyhq.com/kombo jobs.ashbyhq.com/n8n jobs.ashbyhq.com/telli jobs.ashbyhq.com/parloa jobs.ashbyhq.com/zenjob jobs.ashbyhq.com/coachhub%20careers jobs.ashbyhq.com/qdrant.tech jobs.ashbyhq.com/almedia ' +
   'jobs.ashbyhq.com/taktile jobs.ashbyhq.com/cosuno jobs.ashbyhq.com/clickhouse jobs.ashbyhq.com/reonic jobs.ashbyhq.com/taxfix.com jobs.ashbyhq.com/upvest jobs.ashbyhq.com/pliant jobs.ashbyhq.com/moss jobs.ashbyhq.com/finmid.com ' +
   'jobs.ashbyhq.com/bunch jobs.ashbyhq.com/billie jobs.ashbyhq.com/babbel jobs.ashbyhq.com/forto jobs.ashbyhq.com/Ostrom jobs.ashbyhq.com/enpal apply.workable.com/joinbeam rebuy.recruitee.com heydata.teamtailor.com ' +
-  'mercanis.jobs.personio.com mondu.jobs.personio.de clark.jobs.personio.de cloover.jobs.personio.com 1komma5grad.jobs.personio.de job-boards.greenhouse.io/superchat job-boards.greenhouse.io/projectaservicesgmbhcokg ' +
+  'mercanis.jobs.personio.com clark.jobs.personio.de cloover.jobs.personio.com 1komma5grad.jobs.personio.de job-boards.greenhouse.io/superchat job-boards.greenhouse.io/projectaservicesgmbhcokg ' +
   'job-boards.greenhouse.io/n26 job-boards.greenhouse.io/traderepublicbank job-boards.greenhouse.io/sumup job-boards.eu.greenhouse.io/raisin job-boards.eu.greenhouse.io/tripledotstudios job-boards.greenhouse.io/moonfare ' +
   'job-boards.greenhouse.io/solarisbank job-boards.greenhouse.io/hellofresh job-boards.eu.greenhouse.io/omiocorp job-boards.greenhouse.io/vinteden job-boards.greenhouse.io/soundcloud71 job-boards.greenhouse.io/contentful ' +
   'job-boards.greenhouse.io/adjustjobs jobs.eu.lever.co/unzer jobs.eu.lever.co/lovehoneygroup zalando.wd3.myworkdayjobs.com/ZalandoSiteWD ' +
+  // Added on 23 December 2026
   'jobs.ashbyhq.com/yepoda jobs.ashbyhq.com/peec jobs.ashbyhq.com/voize jobs.ashbyhq.com/melotech jobs.ashbyhq.com/almetra jobs.ashbyhq.com/andercore jobs.ashbyhq.com/augustus jobs.ashbyhq.com/netbird ' +
   'jobs.ashbyhq.com/knowunity jobs.ashbyhq.com/koro jobs.ashbyhq.com/heyjobs jobs.ashbyhq.com/integral-de jobs.ashbyhq.com/trawa jobs.ashbyhq.com/langdock jobs.ashbyhq.com/rematiq-gmbh jobs.ashbyhq.com/pleo ' +
   'jobs.ashbyhq.com/qonto jobs.ashbyhq.com/tourlane jobs.ashbyhq.com/perk jobs.ashbyhq.com/doctolib jobs.ashbyhq.com/camunda jobs.ashbyhq.com/deepl jobs.ashbyhq.com/dataguard jobs.ashbyhq.com/jimdo.com ' +
@@ -70,7 +76,59 @@ const COMPANY_LINKS = ('jobs.ashbyhq.com/kombo jobs.ashbyhq.com/n8n jobs.ashbyhq
   'adsquare.jobs.personio.com lanch.jobs.personio.com homaris.jobs.personio.com holidaypirates.jobs.personio.com purish.jobs.personio.com tink-gmbh.jobs.personio.com ' +
   'westwing.jobs.personio.com banxware.jobs.personio.com 7learnings.jobs.personio.com pinkinternetgmbh.teamtailor.com candisgmbh-1732193829.teamtailor.com ' +
   'bonial.recruitee.com distribusion.recruitee.com idealocareer.recruitee.com apply.workable.com/1global apply.workable.com/workmotion jobs.lever.co/ppro ' +
-  'jobs.eu.lever.co/innogames misterspex.wd103.myworkdayjobs.com/Mister_Spex_Careers').split(' ').map(x => 'https://' + x);
+  'jobs.eu.lever.co/innogames misterspex.wd103.myworkdayjobs.com/Mister_Spex_Careers ' +
+  // Added on 24 December 2026: fashion and lifestyle brands and companies with open jobs in Berlin, job systems mixed
+  'aeyde.jobs.personio.com job-boards.greenhouse.io/braineffectjobs jobs.ashbyhq.com/sunday-natural holy.jobs.personio.com apply.workable.com/tink closed.jobs.personio.com job-boards.greenhouse.io/thequalitygroupgmbh2 ' +
+  'jobs.ashbyhq.com/backmarket armedangels.jobs.personio.com job-boards.greenhouse.io/airup jobs.lever.co/emma-sleep merz-b-schwanen.jobs.personio.com jobs.ashbyhq.com/salonkee everdrop.recruitee.com ' +
+  'm-asam-gmbh.jobs.personio.com job-boards.greenhouse.io/berlinbrands junglueck.jobs.personio.com apply.workable.com/mondu jobs.ashbyhq.com/bettermile innonature-gmbh.jobs.personio.com job-boards.greenhouse.io/spryker ' +
+  'snocks.jobs.personio.com jobs.ashbyhq.com/reteam purelei-gmbh.jobs.personio.com job-boards.eu.greenhouse.io/unframe horizn-studios.jobs.personio.com jobs.ashbyhq.com/rohlik job-boards.greenhouse.io/unybrands ' +
+  'varm.teamtailor.com travelite.jobs.personio.com apply.workable.com/heavenhr moebel-de.jobs.personio.com job-boards.greenhouse.io/helsing jobs.ashbyhq.com/rootglobal jobs.lever.co/rws contorion.jobs.personio.com ' +
+  'jobs.ashbyhq.com/personio job-boards.greenhouse.io/bitmovin jobs.ashbyhq.com/yazio airmo.jobs.personio.com vlyfoods.recruitee.com apply.workable.com/fioneer job-boards.greenhouse.io/blacklane ' +
+  'arvana.jobs.personio.com luxexperience.wd103.myworkdayjobs.com/LuxExperience_Careers jobs.ashbyhq.com/zauber autohaus-royal.jobs.personio.com job-boards.greenhouse.io/bluefishai autonomous-teaming.jobs.personio.com ' +
+  'jobs.ashbyhq.com/jellyfishcareers avow.jobs.personio.com job-boards.greenhouse.io/vercel azeti.jobs.personio.de apply.workable.com/betterhomes jobs.ashbyhq.com/alephalpha bitcap.jobs.personio.com ' +
+  'job-boards.greenhouse.io/via jobs.lever.co/vestiairecollective bliq.jobs.personio.com job-boards.greenhouse.io/relocity bridgemaker-gmbh.jobs.personio.com jobs.ashbyhq.com/amboss capmo.jobs.personio.de ' +
+  'job-boards.greenhouse.io/zetaglobal climate.jobs.personio.de jobs.ashbyhq.com/payrails apply.workable.com/bhg-hospitalitygmbh lillydoo.recruitee.com contentpass.jobs.personio.com ' +
+  'job-boards.greenhouse.io/audibenehearcom data4life.jobs.personio.com jobs.ashbyhq.com/galvany dataciders.jobs.personio.de job-boards.greenhouse.io/autoscout24 dida.jobs.personio.de jobs.ashbyhq.com/sensmore ' +
+  'apply.workable.com/resident-advisor job-boards.eu.greenhouse.io/avimedical eberleinkunz.jobs.personio.com jobs.lever.co/cirquedusoleil empit.jobs.personio.com jobs.ashbyhq.com/nomos job-boards.greenhouse.io/awin ' +
+  'fact-finder.jobs.personio.com finnofleet.jobs.personio.com jobs.ashbyhq.com/dandy job-boards.greenhouse.io/intercom aignostics.teamtailor.com fuchs-eule.jobs.personio.com apply.workable.com/circonomit ' +
+  'job-boards.greenhouse.io/sprengnetter gematik.jobs.personio.de jobs.ashbyhq.com/trading212 dance.recruitee.com getpress-gmbh.jobs.personio.de job-boards.greenhouse.io/akqa governikus.jobs.personio.com ' +
+  'jobs.ashbyhq.com/lightspeedhq green-fusion.jobs.personio.com job-boards.eu.greenhouse.io/payhawkio gridfuse.jobs.personio.com apply.workable.com/cowboy jobs.ashbyhq.com/luminovo jobs.lever.co/xsolla ' +
+  'hexafarms.jobs.personio.com job-boards.greenhouse.io/pfm holoplot.jobs.personio.com jobs.ashbyhq.com/mirelo job-boards.eu.greenhouse.io/simplesurance hubject-gmbh.jobs.personio.com init-ag.jobs.personio.com ' +
+  'jobs.ashbyhq.com/klim job-boards.greenhouse.io/smartlyio apply.workable.com/atleanworld juni.jobs.personio.de knime.jobs.personio.com job-boards.greenhouse.io/ogilvygermany jobs.ashbyhq.com/lemon-markets ' +
+  'koppla.jobs.personio.com trustedshops.recruitee.com legalhero.jobs.personio.com job-boards.greenhouse.io/dkbcodefactory jobs.ashbyhq.com/lexroom legartis.jobs.personio.com apply.workable.com/base-com ' +
+  'job-boards.greenhouse.io/tide jobs.lever.co/netlight lissi.jobs.personio.com jobs.ashbyhq.com/eye-security meierhofer.jobs.personio.de tomtailorgroup.wd502.myworkdayjobs.com/TomTailor ' +
+  'job-boards.eu.greenhouse.io/mentimeter ommax.jobs.personio.com jobs.ashbyhq.com/8returns pair.jobs.personio.com job-boards.greenhouse.io/loizero project-q.jobs.personio.com apply.workable.com/imachines ' +
+  'jobs.ashbyhq.com/industrious reflex-aerospace-gmbh.jobs.personio.com job-boards.eu.greenhouse.io/moia rulemapping.jobs.personio.com jobs.ashbyhq.com/kayak job-boards.greenhouse.io/knowbe4 bryter.teamtailor.com ' +
+  'seitenbau-gmbh.jobs.personio.com egroup.recruitee.com smartbroker.jobs.personio.com job-boards.greenhouse.io/lawzero apply.workable.com/cara-care jobs.ashbyhq.com/praxipal jobs.lever.co/octoenergy ' +
+  'solactive.jobs.personio.com stackmeister-gmbh.jobs.personio.de job-boards.greenhouse.io/emnify jobs.ashbyhq.com/prior-labs super-ai.jobs.personio.com job-boards.greenhouse.io/eucalyptus thermondo.jobs.personio.com ' +
+  'jobs.ashbyhq.com/qontext thinkport-gmbh.jobs.personio.de apply.workable.com/getolo job-boards.greenhouse.io/4lu44n1n37w012k travelcircus.jobs.personio.com jobs.ashbyhq.com/watershed wallround.jobs.personio.com ' +
+  'job-boards.greenhouse.io/affinidi wire-1.jobs.personio.com jobs.ashbyhq.com/wayflyer xempus.jobs.personio.com job-boards.eu.greenhouse.io/hive jobs.lever.co/mendix xitaso.jobs.personio.com ' +
+  'baobabinsurancegmbh.recruitee.com apply.workable.com/shiftmove job-boards.greenhouse.io/quince xolife.jobs.personio.com jobs.ashbyhq.com/whatnot xu-de.jobs.personio.com job-boards.eu.greenhouse.io/readdle70 ' +
+  'zollsoft.jobs.personio.com jobs.ashbyhq.com/buena zasta-gmbh.jobs.personio.de job-boards.greenhouse.io/wongdoody apply.workable.com/degura adac-pincamp.jobs.personio.com jobs.ashbyhq.com/gotphoto ' +
+  'akhetonics-gmbh.jobs.personio.de job-boards.greenhouse.io/workato alcemy.jobs.personio.de jobs.ashbyhq.com/focused job-boards.greenhouse.io/butternutbox alpas-gmbh.jobs.personio.de jobs.lever.co/malt ' +
+  'altagramgroup.jobs.personio.de jobs.ashbyhq.com/clera apply.workable.com/1000heads job-boards.greenhouse.io/gongio apheris.jobs.personio.de forwardearth.recruitee.com archlet.jobs.personio.com ' +
+  'jobs.ashbyhq.com/cortea job-boards.greenhouse.io/gympass evrocab-1692891239.teamtailor.com assistme.jobs.personio.com job-boards.greenhouse.io/fgsglobal baupal-gmbh.jobs.personio.de jobs.ashbyhq.com/deepsetai ' +
+  'apply.workable.com/adapt1solution black-semiconductor.jobs.personio.de job-boards.greenhouse.io/finanzcheck briink.jobs.personio.com jobs.ashbyhq.com/kuro caeli-wind-gmbh.jobs.personio.de ' +
+  'job-boards.greenhouse.io/apaleo swarovski.wd3.myworkdayjobs.com/swarovski cambrium.jobs.personio.com jobs.ashbyhq.com/liqid-lig jobs.lever.co/kolibrigames carbmee.jobs.personio.com job-boards.greenhouse.io/appier ' +
+  'apply.workable.com/joomag deepspin-gmbh.jobs.personio.com jobs.ashbyhq.com/neuralframes job-boards.greenhouse.io/applovin dunia.jobs.personio.com nostosgenomics.recruitee.com ficushealth.jobs.personio.com ' +
+  'jobs.ashbyhq.com/passionfroot job-boards.greenhouse.io/artefact flex-capital-management-gmbh.jobs.personio.com holocene-gmbh.jobs.personio.com apply.workable.com/q-energy job-boards.greenhouse.io/cresta ' +
+  'jobs.ashbyhq.com/perplexity honeysales-gmbh.jobs.personio.de hypatos-gmbh.jobs.personio.com job-boards.greenhouse.io/digitalservice jobs.ashbyhq.com/platform-engineering juna-ai.jobs.personio.de ' +
+  'job-boards.greenhouse.io/flatironhealth jobs.lever.co/lalamove kugu.jobs.personio.de jobs.ashbyhq.com/qlub apply.workable.com/we-are-social-1 liveeo-gmbh.jobs.personio.de job-boards.greenhouse.io/gallup ' +
+  'mediaire.jobs.personio.de jobs.ashbyhq.com/quantcast motiontag.jobs.personio.de job-boards.greenhouse.io/internationalcopyrightenterpriseservices nebul-bv.jobs.personio.com nucsai.recruitee.com ' +
+  'jobs.ashbyhq.com/stackfuel nia.jobs.personio.de job-boards.greenhouse.io/jetbrains apply.workable.com/goodtime noxtua.jobs.personio.de jobs.ashbyhq.com/superhuman%20platform%20inc job-boards.greenhouse.io/kadmos3 ' +
+  'audibene.teamtailor.com polarise.jobs.personio.de polyteia.jobs.personio.de job-boards.greenhouse.io/kazimi jobs.ashbyhq.com/voyfai jobs.lever.co/360learning real-digital.jobs.personio.de ' +
+  'smart-steel-technologies-gmbh.jobs.personio.de job-boards.greenhouse.io/planetlabs apply.workable.com/apm-monaco jobs.ashbyhq.com/vrey sparxity.jobs.personio.com job-boards.greenhouse.io/proalphagroup ' +
+  'spread-gmbh.jobs.personio.de jobs.ashbyhq.com/aerovect stark.jobs.personio.com job-boards.greenhouse.io/linkedinjobs studysmarter.jobs.personio.de plantix.recruitee.com apply.workable.com/cloudfactory ' +
+  'jobs.ashbyhq.com/ashby tawo-gmbh.jobs.personio.de job-boards.greenhouse.io/ubiquiti traide-ai.jobs.personio.com jobs.ashbyhq.com/checkly vanilla-steel-gmbh.jobs.personio.com job-boards.greenhouse.io/zattoo ' +
+  'jobs.lever.co/agicap vara.jobs.personio.de job-boards.greenhouse.io/atolls vivid.jobs.personio.de jobs.ashbyhq.com/clipbook apply.workable.com/hack-the-box-ltd workist-gmbh.jobs.personio.de ' +
+  'job-boards.greenhouse.io/dept bees-bears-gmbh.jobs.personio.com jobs.ashbyhq.com/cuspai civey-gmbh.jobs.personio.com job-boards.greenhouse.io/gropyus feather.jobs.personio.com jobs.ashbyhq.com/deepslate ' +
+  'fielmann.wd3.myworkdayjobs.com/external finoa.jobs.personio.com job-boards.greenhouse.io/ionos2 apply.workable.com/modash zeotap.recruitee.com juit.jobs.personio.com jobs.ashbyhq.com/elevenlabs ' +
+  'job-boards.greenhouse.io/leasingmarkt juvigo-gmbh.jobs.personio.com jobs.lever.co/justwatch miles-mobility.jobs.personio.com jobs.ashbyhq.com/krakentech job-boards.greenhouse.io/ojin merantix.jobs.personio.com ' +
+  'apply.workable.com/rhondos-inc merantix-momentum.jobs.personio.com jobs.ashbyhq.com/mimica job-boards.greenhouse.io/orcristtechnologies cluetech.teamtailor.com samedi-de.jobs.personio.com ' +
+  'job-boards.greenhouse.io/think-cell spotmyenergy.jobs.personio.com jobs.ashbyhq.com/mistral.ai aroundhome.jobs.personio.com job-boards.eu.greenhouse.io/thequalitygroupgmbh1 coffeecircle.jobs.personio.com ' +
+  'jobs.ashbyhq.com/motherduck apply.workable.com/focusrite everphone.jobs.personio.com job-boards.greenhouse.io/adyen giata.jobs.personio.com amperecloud.recruitee.com jobs.ashbyhq.com/plentific ' +
+  'jobs.lever.co/appsamurai mammaly.jobs.personio.com job-boards.greenhouse.io/formlabs samedi.jobs.personio.com jobs.ashbyhq.com/airwallex job-boards.greenhouse.io/tripactions ubitricity-gmbh.jobs.personio.com ' +
+  'apply.workable.com/xcelirate vicoland.jobs.personio.com jobs.ashbyhq.com/pennylane job-boards.greenhouse.io/airbnb voiio.jobs.personio.com').split(' ').map(x => 'https://' + x);
 // "1. Set up" adds what is missing to the "Also applied" tab: applications your applications tab doesn't show, or where the email didn't name the role. " | " means: one of these.
 const ALSO_APPLIED = [
   ['Example Company', 'Junior Data Analyst']
@@ -102,6 +160,7 @@ function setUp() {
   if (more.length) m.getRange(m.getLastRow() + 1, 1, more.length, 2).setValues(more);
   tab_(JOBS, JOB_HEAD); tab_(SKIPPED, SKIP_HEAD); tab_(EMAILS, EMAIL_HEAD);
   addCompanies();
+  if (ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'findJobs')) startDaily();   // moves an existing morning run to the new time
   arrange_();
   say_(applications_().length ? 'Ready. Next: "2. Find jobs now".' : 'Ready, but I can\'t find your applications. Their tab needs the columns Company and Role.', 12);
 }
@@ -112,18 +171,19 @@ function arrange_() {
   [COMPANIES, SKIPPED, SETTINGS_TAB, EMAILS].forEach(n => ss.getSheetByName(n).hideSheet());
 }
 function addCompanies() {
-  const tab = tab_(COMPANIES, COMPANY_HEAD), all = rows_(tab), good = all.filter(r => !GONE.test(String(r[0])));
+  const tab = tab_(COMPANIES, COMPANY_HEAD), all = rows_(tab), have = new Set();
+  const id = l => { const p = parseLink_(String(l)); return p ? p.type + p.slug.toLowerCase().replace(/^(eu|us)\|/, '').replace(/\.jobs\.personio\.(de|com)$/, '') : String(l).trim(); };
+  const good = all.filter(r => { const k = id(r[0]); if (!k || GONE.test(String(r[0])) || have.has(k)) return false; have.add(k); return true; });   // broken, empty and double rows go
   if (good.length < all.length) writeAll_(tab, COMPANY_HEAD, good);
-  const id = l => { const p = parseLink_(String(l)); return p ? p.type + p.slug.toLowerCase() : String(l); };
-  const have = new Set(rows_(tab).map(r => id(r[0]))), add = COMPANY_LINKS.filter(l => !have.has(id(l)));
+  const add = COMPANY_LINKS.filter(l => !GONE.test(l) && !have.has(id(l)));
   if (add.length) tab.getRange(tab.getLastRow() + 1, 1, add.length, 1).setValues(add.map(l => [l]));
   makePretty();
   say_(add.length + ' companies added. Now choose "2. Find jobs now".', 10);
 }
 function startDaily() {
   stopDaily();
-  ScriptApp.newTrigger('findJobs').timeBased().everyDays(1).atHour(7).inTimezone(ZONE).create();
-  say_('It will run every morning between 7 and 8.');
+  ScriptApp.newTrigger('findJobs').timeBased().everyDays(1).atHour(9).inTimezone(ZONE).create();
+  say_('It will run every morning between 9 and 10.');
 }
 function stopDaily() {
   ScriptApp.getProjectTriggers().filter(t => ['findJobs', 'continueRun'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
@@ -146,19 +206,22 @@ function findJobs() {
   try { run_(); } finally { lock.releaseLock(); }
 }
 
+let STOP_AT = Infinity;
 function run_() {
   const started = Date.now(), today = new Date(), set = settings_();
+  STOP_AT = started + 230000;                                               // Google stops a script after 6 minutes, and saving needs time, too
   const jobsTab = tab_(JOBS, JOB_HEAD), compTab = tab_(COMPANIES, COMPANY_HEAD), skipTab = tab_(SKIPPED, SKIP_HEAD);
   let table = rows_(jobsTab).map(r => toJob_(r));
   const skipRows = rows_(skipTab), apps = applications_(skipRows, table);
-  const seen = new Set(), skippedLinks = new Set(skipRows.map(r => r[4])), byLink = {};
+  const seen = new Set(), isTitle = r => r[3] === 'Title filter', skippedLinks = new Set(skipRows.filter(r => !isTitle(r)).map(r => r[4])), titleLinks = new Set(skipRows.filter(isTitle).map(r => r[4])), byLink = {};
   table.forEach(j => { byLink[j['Link']] = j; seen.add(j['Link']); if (j['Status'] !== 'Closed') seen.add(key_(j['Company'], j['Title'])); });   // a closed job may be posted again
   const added = [], skipped = [], live = {};
   let moved = 0, titles = 0;
   const skip = (company, title, reason, link) => { if (!skippedLinks.has(link)) { skippedLinks.add(link); skipped.push([today, company, title, reason, link]); } };
   const drop = (j, reason) => { j.gone = true; skip(j['Company'], j['Title'], reason + (j['My notes'] ? '. Your note: ' + j['My notes'] : ''), j['Link']); };
 
-  const check = list => list.forEach(job => {
+  const home = j => set.cities[0] && aliases_(set.cities[0]).some(c => String(j.location).toLowerCase().indexOf(c) >= 0) ? 1 : 0;
+  const check = list => list.slice().sort((a, b) => home(b) - home(a)).forEach(job => {
     const row = byLink[job.url];
     if (row) {                                                             // already in the list: refresh it with today's information
       if (row['Status'] === 'Closed' && /No longer listed/.test(row['Check first'])) { row['Status'] = 'New'; row['Check first'] = ''; }
@@ -173,17 +236,19 @@ function run_() {
     const v = judge_(job, today, set, apps);
     if (v.keep) { seen.add(job.url); seen.add(k); added.push(v.row); }
     else if (v.reason) skip(job.company, job.title, v.reason, job.url);
-    else if (v.title && set.logTitles && titles < 300) { titles++; skip(job.company, job.title, 'Title filter', job.url); }
+    else if (v.title && set.logTitles && titles < 300 && !titleLinks.has(job.url)) { titles++; titleLinks.add(job.url); skipped.push([today, job.company, job.title, 'Title filter', job.url]); }
   });
 
   // Companies, ten at a time. If time runs out, the next run starts where this one stopped.
   const list = rows_(compTab), results = list.map(r => [r[1], r[2], r[3]]), props = PropertiesService.getDocumentProperties();
-  const from = Number(props.getProperty('next') || 0) % Math.max(list.length, 1);
-  let next = -1, failed = 0;
-  for (let n = 0; n < list.length; n += 10) {
-    if (Date.now() - started > 200000) { next = (from + n) % list.length; break; }
+  // A long list takes several runs. "left" is how many companies are still missing today, so it stops after one full round
+  const day0 = Utilities.formatDate(today, ZONE, 'yyyy-MM-dd'), goOn = props.getProperty('day') === day0 ? Number(props.getProperty('left') || 0) : 0;
+  const from = Number(props.getProperty('next') || 0) % Math.max(list.length, 1), todo = goOn > 0 ? Math.min(goOn, list.length) : list.length;
+  let next = -1, left = 0, failed = 0;
+  for (let n = 0; n < todo; n += 10) {
+    if (Date.now() - started > 170000) { next = (from + n) % list.length; left = todo - n; break; }
     const group = [];
-    for (let g = n; g < Math.min(n + 10, list.length); g++) {
+    for (let g = n; g < Math.min(n + 10, todo); g++) {
       const i = (from + g) % list.length, entry = String(list[i][0] || '').trim(), src = parseLink_(entry);
       if (!entry) continue;
       if (src && FEEDS[src.type]) group.push({ i: i, src: src, urls: FEEDS[src.type].urls(src.slug) });
@@ -197,12 +262,16 @@ function run_() {
         if (!jobs.partial) live[x.src.type + ':' + x.src.slug] = new Set(jobs.map(j => j.url));
         check(jobs);
         note = jobs.length + ' open jobs, ' + jobs.filter(j => placeOk_(j, set)).length + ' in your area';
-      } catch (e) { failed++; note = 'Problem: ' + String(e.message || e).slice(0, 90); }
+      } catch (e) {
+        const busy = x.urls.some(u => CODES[u] === 429 || CODES[u] >= 500);
+        if (!busy) failed++;
+        note = busy ? 'No answer right now. I\'ll try again next time' : 'Problem: ' + String(e.message || e).slice(0, 90);
+      }
       results[x.i] = [SYSTEM_NAMES[x.src.type], note, today];
     });
   }
   if (results.length) compTab.getRange(2, 2, results.length, 3).setValues(results);
-  props.setProperty('next', String(Math.max(next, 0)));
+  props.setProperties({ next: String(Math.max(next, 0)), left: String(left), day: day0 });
   if (next >= 0) ScriptApp.newTrigger('continueRun').timeBased().after(60000).create();
 
   let arbeitnow = '';
@@ -228,14 +297,18 @@ function run_() {
     return false;
   });
 
+  table = table.filter(j => j['Status'] !== 'Closed' || j['My notes'] || ageDays_(j['Found on'], today) < 30);
   const all = added.concat(table).sort((a, b) => done_(a) - done_(b) || (Number(b['Points']) || 0) - (Number(a['Points']) || 0) || (new Date(b['Found on']) - new Date(a['Found on']) || 0));
   writeAll_(jobsTab, JOB_HEAD, all.map(j => JOB_HEAD.map(h => j[h] === undefined ? '' : j[h])));
   const day = d => Utilities.formatDate(new Date(d), ZONE, 'yyyy-MM-dd'), fresh = all.filter(j => !done_(j) && j['Found on'] && day(j['Found on']) === day(today));
-  writeAll_(tab_(TODAY, TODAY_HEAD), TODAY_HEAD, fresh.length ? fresh.map(short_) : [TODAY_HEAD.map(h => h === 'Title' ? 'No new jobs today' : h === 'Found on' ? today : '')]);
+  const info = text => TODAY_HEAD.map(h => h === 'Title' ? text : h === 'Found on' ? today : ''), lines = fresh.map(short_);
+  if (next >= 0) lines.unshift(info('Please wait: ' + (list.length - left) + ' of ' + list.length + ' companies read, it continues by itself'));
+  writeAll_(tab_(TODAY, TODAY_HEAD), TODAY_HEAD, lines.length ? lines : [info('No new jobs today')]);
   const rest = skipped.concat(skipRows), sent = rest.filter(r => String(r[3]).indexOf(APPLIED) === 0);   // applied jobs are never forgotten
-  writeAll_(skipTab, SKIP_HEAD, sent.concat(rest.filter(r => String(r[3]).indexOf(APPLIED) !== 0).slice(0, 700)));
-  makePretty();
-  say_(added.length + ' new jobs (see "New today"), ' + skipped.length + ' skipped.' + (moved ? ' ' + moved + ' moved out because you already applied.' : '') + (failed ? ' ' + failed + ' companies had a problem.' : '') + arbeitnow + (next >= 0 ? ' It continues by itself in a minute.' : ''), 12);
+  const listed = new Set(all.map(j => j['Link']));
+  writeAll_(skipTab, SKIP_HEAD, sent.concat(rest.filter(r => String(r[3]).indexOf(APPLIED) !== 0 && !isTitle(r)).slice(0, 5000), rest.filter(r => isTitle(r) && !listed.has(r[4])).slice(0, 300)));
+  makePretty(next >= 0);
+  say_(fresh.length + ' new jobs today (see "New today"), ' + skipped.length + ' skipped.' + (moved ? ' ' + moved + ' moved out because you already applied.' : '') + (failed ? ' ' + failed + ' companies had a problem.' : '') + arbeitnow + (next >= 0 ? ' ' + (list.length - left) + ' of ' + list.length + ' companies read, it continues by itself.' : ''), 12);
 }
 
 const short_ = j => {
@@ -263,7 +336,7 @@ const ageDays_ = (d, today) => d ? (today - new Date(d)) / 864e5 : 0;
 /* ========== Deciding about one job ========== */
 function titleOk_(raw) {
   const t = String(raw).replace(/[’‘`]/g, "'").replace(/\(\s*(senior|sr\.?)\s*\)/ig, ' ');
-  return (CORE.test(t) || ALSO.test(t)) && !TITLE_NO.test(t) && (!ENGINEER.test(t) || ENGINEER_OK.test(t)) && (!SENIOR.test(t) || JUNIOR.test(t));
+  return (CORE.test(t) || ALSO.test(t)) && !TITLE_NO.test(t) && !NEVER.test(t) && (!ENGINEER.test(t) || ENGINEER_OK.test(t)) && (!SENIOR.test(t) || JUNIOR.test(t));
 }
 function judge_(job, today, set, apps) {
   const title = job.title.replace(/[’‘`]/g, "'"), junior = JUNIOR.test(title), intern = INTERN.test(title);
@@ -292,7 +365,7 @@ function judge_(job, today, set, apps) {
   const elsewhere = ABROAD.test(title) && !cityIn_(title, set);
   if (elsewhere) notes.push('For another country?');
   if (orSenior) notes.push('Also hiring seniors');
-  if (intern && /(currently|must be|are) (enrolled|pursuing|studying)|enrolled (student|at|in)|immatrikuliert|mandatory internship|pflichtpraktikum/i.test(text)) notes.push(/recent(ly)? (graduat|complet|finish)|graduates|just (finished|graduated|completed)/i.test(text) ? 'Graduates seem OK' : 'Students only?');
+  if (intern && /(currently|must be|are) (enrolled|pursuing|studying)|enrolled (student|at|in)|immatrikuliert|(mandatory|compulsory) internship|pflichtpraktikum/i.test(text)) notes.push(/recent(ly)? (graduat|complet|finish)|graduates|just (finished|graduated|completed)/i.test(text) ? 'Graduates seem OK' : 'Students only?');
   if (spring) notes.push('Starts in spring 2027'); else if (early) notes.push('Starts before April'); else if (asap) notes.push('Wants a quick start');
   if (several) notes.push('Asks for "several years"');
   if (short) notes.push('Only ' + months[1] + ' months');
@@ -305,12 +378,13 @@ function judge_(job, today, set, apps) {
   if (age > 365) notes.push('Very old ad, may not be a real opening'); else if (age > 60) notes.push('Open for ' + Math.round(age) + ' days');
 
   const n = countApplied_(apps, job.company), l = job.location.toLowerCase(), first = set.cities[0] && aliases_(set.cities[0]).some(c => l.indexOf(c) >= 0);
-  let p = (core ? 3 : 1) + (junior ? 2 : 0) - (intern ? 1 : 0) + skills.points;
+  const fit = FIT.test(title), place = first ? 3 : cityIn_(job.location, set) ? 0 : notes.indexOf('Is Germany OK?') >= 0 ? -1 : 2;
+  let p = (core ? 3 : 1) + (junior ? 2 : 0) - (intern && !fit ? 1 : 0) + skills.points + (fit ? 3 : 0) - (LESS.test(title) ? 3 : 0) - (notes.indexOf('Students only?') >= 0 ? 2 : 0);
   p += { 'English at work': 2, 'a plus': 1, 'basic is enough': 1, 'not mentioned': 0, 'mentioned': -2, 'B1 asked': -1, 'unknown': -1 }[german] || 0;
-  p += (years > 0 && years <= 2 ? 1 : years >= 4 ? -2 : 0) - (several ? 2 : 0) + (spring ? 2 : early || asap ? -1 : 0);
-  p += (first ? 2 : 1) + (!job.posted ? 0 : age <= 3 ? 2 : age <= 10 ? 1 : age > 365 ? -4 : age > 90 ? -2 : age > 60 ? -1 : 0);
-  p -= (n >= set.limit ? 2 : 0) + (warned ? 2 : 0) + (orSenior ? 2 : 0) + (elsewhere ? 3 : 0) + (short ? 3 : 0) + (partTime ? 2 : 0) + (ENGINEER.test(title) ? 3 : 0) + (!junior && /\b(product (owner|manager|lead)|enablement|trainer)\b/i.test(title) ? 2 : 0);
-  const row = { 'Priority': p >= 9 ? 'Look first' : p >= 6 ? 'Worth a look' : 'Stretch', 'Points': p, 'Company': job.company, 'Title': job.title, 'Location': shortPlace_(job.location, set), 'Status': 'New', 'Your skills in the ad': skills.names.join(', '),
+  p += (years > 0 && years <= 2 ? 1 : years >= 4 ? -3 : years === 3 ? -1 : 0) - (several ? 2 : 0) + (spring ? 2 : early || asap ? -1 : 0);
+  p += place + (!job.posted ? 0 : age <= 3 ? 2 : age <= 10 ? 1 : age > 365 ? -4 : age > 90 ? -2 : age > 60 ? -1 : 0);
+  p -= (n >= set.limit ? 2 : 0) + (warned ? 2 : 0) + (orSenior ? 3 : 0) + (elsewhere ? 3 : 0) + (short ? 3 : 0) + (partTime ? 2 : 0) + (ENGINEER.test(title) ? 3 : 0) + (!junior && /\b(product (owner|manager|lead)|enablement|trainer)\b/i.test(title) ? 2 : 0);
+  const row = { 'Priority': p >= 10 ? 'Look first' : p >= 6 ? 'Worth a look' : 'Stretch', 'Points': p, 'Company': job.company, 'Title': job.title, 'Location': shortPlace_(job.location, set), 'Status': 'New', 'Your skills in the ad': skills.names.join(', '),
     'Applied before': appliedText_(apps, job.company, set), 'German': german, 'Years asked': years ? years + '+' : '', 'Check first': notes.join(', '), 'Posted': job.posted || '', 'Found on': today, 'My notes': '', 'Link': job.url, 'Source': job.source };
   return { keep: true, row: row };
 }
@@ -550,7 +624,7 @@ const FEEDS = {
     read: s => {
       const p = s.split('|'), api = 'https://' + p[0] + '/wday/cxs/' + p[1] + '/' + p[2], all = [];
       let total = 1;
-      for (let offset = 0; offset < total && offset < 600; offset += 20) {
+      for (let offset = 0; offset < total && offset < 600 && Date.now() < STOP_AT; offset += 20) {
         const d = JSON.parse(get_(api + '/jobs', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ appliedFacets: {}, limit: 20, offset: offset, searchText: '' }) }));
         if (offset === 0) total = d.total || 0;
         if (!(d.jobPostings || []).length) break;
@@ -559,7 +633,7 @@ const FEEDS = {
       const jobs = all.map(j => {
         const o = job_('workday', s, niceName_(p[1]), j.title, j.locationsText, 'https://' + p[0] + (/myworkdaysite/i.test(p[0]) ? '/recruiting/' + p[1] : '') + '/' + p[2] + j.externalPath, daysAgo_(j.postedOn), '');
         o.vague = !j.locationsText || /^\d+ /.test(j.locationsText);              // "3 Locations": the cities are only in the ad itself
-        o.more = () => { const i = JSON.parse(get_(api + j.externalPath)).jobPostingInfo || {}; o.location = [i.location].concat(i.additionalLocations || []).filter(Boolean).join('; ') || o.location; o.vague = false; return strip_(i.jobDescription); };
+        o.more = () => { if (Date.now() > STOP_AT) throw new Error('no time'); const i = JSON.parse(get_(api + j.externalPath)).jobPostingInfo || {}; o.location = [i.location].concat(i.additionalLocations || []).filter(Boolean).join('; ') || o.location; o.vague = false; return strip_(i.jobDescription); };
         return o;
       });
       jobs.partial = all.length < total;                                         // not everything was read, so nothing may be marked as closed
@@ -573,7 +647,7 @@ function readArbeitnow_() {
   if (pages[urls[0]] === null) throw new Error('no answer');
   return urls.reduce((out, u) => { try { return out.concat((JSON.parse(pages[u]).data || []).filter(j => GERMAN_SITE.test(j.url)).map(j => { const o = job_('', '', j.company_name, j.title, j.location, j.url, j.created_at * 1000, strip_(j.description).replace(/Find (more )?(English Speaking )?Jobs in Germany on Arbeitnow/i, ''), j.remote); o.source = 'Arbeitnow'; return o; })); } catch (e) { return out; } }, []);
 }
-// Jobs from alert emails can be pasted into this tab. The script never opens LinkedIn or Indeed itself.
+// Jobs from alert emails can be added to this tab. The script never opens LinkedIn or Indeed itself.
 function readEmails_() {
   return rows_(tab_(EMAILS, EMAIL_HEAD)).filter(r => r[1] && r[2] && r[4]).map(r => {
     const link = String(r[4]).trim(), li = link.match(/linkedin\.com\/(?:comm\/)?jobs\/view\/(?:[^\/?#]*-)?(\d+)/i), jk = link.match(/[?&]jk=([^&#]+)/i);
@@ -592,7 +666,7 @@ const niceName_ = s => { const n = String(s).replace(/\.(com|ai|io|de)$/i, '').r
 const LOOK = { dark: '#111827', text: '#1f2937', soft: '#6b7280', line: '#e5e7eb', link: '#1d4ed8' };
 const GREEN = ['#d1fae5', '#065f46'], BLUE = ['#dbeafe', '#1e40af'], GREY = ['#f3f4f6', '#4b5563'], YELLOW = ['#fef9c3', '#854d0e'], ORANGE = ['#ffedd5', '#9a3412'], RED = ['#fee2e2', '#991b1b'], PURPLE = ['#ede9fe', '#5b21b6'], FADED = ['#f9fafb', '#9ca3af'];
 
-function makePretty() {
+function makePretty(quick) {
   const jobs = tab_(JOBS, JOB_HEAD), comp = tab_(COMPANIES, COMPANY_HEAD), skip = tab_(SKIPPED, SKIP_HEAD), setTab = tab_(SETTINGS_TAB, SET_HEAD);
   base_(jobs, JOB_HEAD.length, '#059669', [100, 60, 125, 300, 115, 105, 200, 125, 65, 110, 220, 85, 85, 180, 60, 60]);
   const n = jobs.getLastRow() - 1, at = h => JOB_HEAD.indexOf(h) + 1;
@@ -617,17 +691,19 @@ function makePretty() {
   jobs.setFrozenColumns(4); jobs.hideColumns(at('Link'), 2);
 
   const now = tab_(TODAY, TODAY_HEAD), t = now.getLastRow() - 1, on = h => TODAY_HEAD.indexOf(h) + 1;
-  base_(now, TODAY_HEAD.length, '#f59e0b', [100, 130, 330, 105, 270, 290, 85, 85, 60]);
+  base_(now, TODAY_HEAD.length, '#f59e0b', [100, 60, 130, 330, 110, 105, 270, 290, 85, 85, 60]);
   if (t > 0) {
     const c = h => now.getRange(2, on(h), t, 1), st = c('Status');
     titles_(now, on('Title'), on('Link'), t);
     ['Posted', 'Found on'].forEach(h => c(h).setNumberFormat('d mmm yy').setFontColor(LOOK.soft));
+    ['Priority', 'Points', 'Status', 'Posted', 'Found on'].forEach(h => c(h).setHorizontalAlignment('center'));
     c('Company').setFontWeight('bold'); c('Watch out').setFontColor('#9a3412'); c('Why it fits').setFontColor('#047857');
     st.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(STATUSES, true).setAllowInvalid(true).build());
     now.setConditionalFormatRules([rule_('is', 'Look first', GREEN, c('Priority')), rule_('is', 'Worth a look', BLUE, c('Priority')), rule_('is', 'Stretch', GREY, c('Priority')),
       rule_('is', 'Applied', GREEN, st), rule_('is', 'New', PURPLE, st), rule_('is', 'Interested', YELLOW, st), rule_('is', 'Not for me', FADED, st)]);
   }
   now.hideColumns(on('Link'));
+  if (quick === true) return;                                               // the other tabs wait for the last round
 
   base_(comp, 4, '#2563eb', [400, 130, 400, 120]);
   const k = comp.getLastRow() - 1;
@@ -688,11 +764,14 @@ function get_(url, extra) {
   return r.getContentText('UTF-8');
 }
 // Loads many addresses at the same time. A page that fails becomes null, so one bad link can't stop the others.
+const CODES = {};
 function fetchAll_(urls) {
-  const out = {}, ask = u => ({ url: u, muteHttpExceptions: true, followRedirects: true }), keep = (u, r) => out[u] = r.getResponseCode() === 200 ? r.getContentText('UTF-8') : null;
+  const out = {}, ask = u => ({ url: u, muteHttpExceptions: true, followRedirects: true }), keep = (u, r) => { CODES[u] = r.getResponseCode(); out[u] = CODES[u] === 200 ? r.getContentText('UTF-8') : null; };
   if (!urls.length) return out;
   try { UrlFetchApp.fetchAll(urls.map(ask)).forEach((r, i) => keep(urls[i], r)); }
   catch (e) { urls.forEach(u => { try { keep(u, UrlFetchApp.fetch(u, { muteHttpExceptions: true, followRedirects: true })); } catch (e2) { out[u] = null; } }); }
+  const again = urls.filter(u => CODES[u] === 429 || CODES[u] >= 500);        // asked too quickly: wait a moment and try once more
+  if (again.length && Date.now() < STOP_AT) { Utilities.sleep(3000); try { UrlFetchApp.fetchAll(again.map(ask)).forEach((r, k) => keep(again[k], r)); } catch (e) { /* next time */ } }
   return out;
 }
 function strip_(html) {
